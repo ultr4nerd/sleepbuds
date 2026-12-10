@@ -33,7 +33,7 @@ No identificamos en esa referencia un comando para extraer los bytes de audio ya
 
 ## Propuesta de experimentos, todavía no ejecutados
 
-1. Diseñar y probar con datos sintéticos un decodificador de respuestas de propiedades, con límites estrictos, errores y pruebas de datos cortos; revisarlo antes de conectarse a hardware.
+1. Implementado: decodificador aislado de respuestas candidatas, probado con datos sintéticos (`swift test`); rechaza respuestas truncadas, errores, comandos ajenos y capacidades inconsistentes. No envía consultas BLE. Revisión y validación con hardware aún pendientes; la ausencia de una captura real limita la confianza en el formato.
 2. Con consentimiento y audífonos cargados fuera de los oídos, consultar uno a la vez solo propiedades del dispositivo y quizá metadatos de archivo, registrando firmware, valores no identificables y respuestas. Confirmar si la consulta afecta reproducción o ajustes. No enviar comandos de creación, borrado, cancelación, transferencia ni firmware.
 3. Investigar recuperación de sonidos originales y comportamiento de almacenamiento; establecer cómo detectar colisiones y qué hacer ante fallo. Si no existe respaldo o recuperación comprobables, explicitar que no hay garantía de preservar los sonidos.
 4. Solo con una decisión informada y autorización posterior, valorar una prueba de transferencia de un clip propio corto, a volumen bajo, tras comprobar espacio y riesgos. Medir duración, velocidad, reproducción, bucle y estado de la biblioteca. No se ha aprobado ni ejecutado este paso.

@@ -24,6 +24,8 @@ xcodebuild -project SleepbudsApp.xcodeproj -scheme SleepbudsApp \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
+Run hardware-independent protocol tests with `swift test` (Swift 5.9 or newer). These use synthetic data and do not connect to earbuds. The experimental capacity-response decoder is not wired to Bluetooth or the app UI.
+
 ## Project planning
 
 The initial roadmap lives in [backlog/INDEX.md](backlog/INDEX.md). Project documentation begins at [docs/INDEX.md](docs/INDEX.md). The bundled [`backlog`](.agents/skills/backlog/SKILL.md) and [`docmap`](.agents/skills/docmap/SKILL.md) agent skills come from [ultr4nerd/skills](https://github.com/ultr4nerd/skills), under their own MIT notice. They require Node 20 or later.
