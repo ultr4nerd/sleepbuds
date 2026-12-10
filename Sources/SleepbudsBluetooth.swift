@@ -12,6 +12,10 @@ struct Bud: Identifiable {
     var audio: Data?
     var settings: Data?
     var message = "Detectado"
+    var capacity: TumbleDeviceProperties?
+    var diagnosticMessage: String?
+    var diagnosticAttempted = false
+    var diagnosticAvailable = false
 }
 
 final class SleepbudsBluetooth: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
@@ -22,6 +26,11 @@ final class SleepbudsBluetooth: NSObject, ObservableObject, CBCentralManagerDele
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var characteristics: [UUID: [CBUUID: CBCharacteristic]] = [:]
     private var pendingAudio: [UUID: Data] = [:]
+    private enum DiagnosticPhase { case subscribing, awaitingResponse }
+    private var diagnosticPhase: DiagnosticPhase?
+    private var diagnosticBud: UUID?
+    private var diagnosticTimeout: DispatchWorkItem?
+    @Published private(set) var diagnosticInProgress = false
 
     override init() { super.init(); central = CBCentralManager(delegate: self, queue: .main) }
     private func update(_ id: UUID, _ action: (inout Bud) -> Void) {
@@ -71,6 +80,46 @@ final class SleepbudsBluetooth: NSObject, ObservableObject, CBCentralManagerDele
         p.writeValue(Data([enabled ? 1 : 0, 0, 0, 0]), for: c, type: .withResponse)
         update(id) { $0.message = "Configurando modo sin teléfono…" }
     }
+    // One explicit query per connection. A timed-out request is never retried on
+    // the same connection, avoiding attribution of a late reply to a new request.
+    func queryCapacity(_ id: UUID) {
+        guard diagnosticBud == nil, let bud = buds.first(where: { $0.id == id }),
+              !bud.diagnosticAttempted, let p = peripherals[id], p.state == .connected,
+              let c = characteristics[id]?[BudProtocol.controlPoint] else { return }
+        guard c.properties.contains(.write), c.properties.contains(.notify) || c.properties.contains(.indicate) else {
+            update(id) { $0.diagnosticAttempted = true; $0.diagnosticMessage = "Este audífono no ofrece los permisos necesarios para la consulta." }
+            return
+        }
+        diagnosticBud = id
+        diagnosticInProgress = true
+        diagnosticPhase = .subscribing
+        update(id) { $0.diagnosticAttempted = true; $0.capacity = nil; $0.diagnosticMessage = "Preparando consulta…" }
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self = self, self.diagnosticBud == id else { return }
+            self.finishDiagnostic(id, message: "La consulta no respondió. Desconecta y vuelve a conectar antes de intentar de nuevo.")
+        }
+        diagnosticTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: timeout)
+        if c.isNotifying { sendCapacityQuery(p, c) } else { p.setNotifyValue(true, for: c) }
+    }
+    private func sendCapacityQuery(_ p: CBPeripheral, _ c: CBCharacteristic) {
+        guard diagnosticBud == p.identifier, diagnosticPhase == .subscribing else { return }
+        diagnosticPhase = .awaitingResponse // Set before writing so fast notifications aren't lost.
+        update(p.identifier) { $0.diagnosticMessage = "Consultando capacidad…" }
+        p.writeValue(Data([0x01, 0x03]), for: c, type: .withResponse)
+    }
+    private func finishDiagnostic(_ id: UUID, message: String, capacity: TumbleDeviceProperties? = nil) {
+        guard diagnosticBud == id else { return }
+        diagnosticTimeout?.cancel(); diagnosticTimeout = nil
+        diagnosticBud = nil; diagnosticPhase = nil; diagnosticInProgress = false
+        update(id) { $0.diagnosticMessage = message; $0.capacity = capacity }
+    }
+    func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        guard c.uuid == BudProtocol.controlPoint, diagnosticBud == p.identifier, diagnosticPhase == .subscribing else { return }
+        if let error { finishDiagnostic(p.identifier, message: "No se pudo preparar la consulta: \(error.localizedDescription)"); return }
+        guard c.isNotifying else { finishDiagnostic(p.identifier, message: "No se pudieron activar las notificaciones."); return }
+        sendCapacityQuery(p, c)
+    }
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         status = central.state == .poweredOn ? "Bluetooth listo" : "Bluetooth no disponible o sin permiso (\(central.state.rawValue))"
         if central.state != .poweredOn { scanning = false }
@@ -89,8 +138,9 @@ final class SleepbudsBluetooth: NSObject, ObservableObject, CBCentralManagerDele
         update(p.identifier) { $0.connected = false; $0.message = error?.localizedDescription ?? "No se pudo conectar" }
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        if diagnosticBud == p.identifier { finishDiagnostic(p.identifier, message: "Se desconectó durante la consulta.") }
         characteristics[p.identifier] = nil; pendingAudio[p.identifier] = nil
-        update(p.identifier) { $0.connected = false; $0.message = error?.localizedDescription ?? "Desconectado" }
+        update(p.identifier) { $0.connected = false; $0.diagnosticAttempted = false; $0.diagnosticAvailable = false; $0.message = error?.localizedDescription ?? "Desconectado" }
     }
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         if let error { update(p.identifier) { $0.message = error.localizedDescription }; return }
@@ -98,7 +148,13 @@ final class SleepbudsBluetooth: NSObject, ObservableObject, CBCentralManagerDele
     }
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         if let error { update(p.identifier) { $0.message = error.localizedDescription }; return }
-        for c in service.characteristics ?? [] where BudProtocol.readable.contains(c.uuid) {
+        for c in service.characteristics ?? [] {
+            if service.uuid == BudProtocol.updateService && c.uuid == BudProtocol.controlPoint {
+                characteristics[p.identifier, default: [:]][c.uuid] = c
+                update(p.identifier) { $0.diagnosticAvailable = true }
+                continue // Never subscribe or send a command until the user requests it.
+            }
+            guard BudProtocol.readable.contains(c.uuid) else { continue }
             characteristics[p.identifier, default: [:]][c.uuid] = c
             if c.properties.contains(.read) { p.readValue(for: c) }
             if c.properties.contains(.notify) { p.setNotifyValue(true, for: c) }
@@ -106,6 +162,21 @@ final class SleepbudsBluetooth: NSObject, ObservableObject, CBCentralManagerDele
         update(p.identifier) { $0.message = "Servicios descubiertos" }
     }
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+        if c.uuid == BudProtocol.controlPoint {
+            guard diagnosticBud == p.identifier, diagnosticPhase == .awaitingResponse else { return }
+            if let error { finishDiagnostic(p.identifier, message: "Error al recibir la respuesta: \(error.localizedDescription)"); return }
+            guard let data = c.value else { return }
+            let bytes = [UInt8](data)
+            // Ignore unrelated notifications, not a response to this command.
+            guard bytes.count < 3 || (bytes[1] == 0x01 && bytes[2] == 0x03) else { return }
+            do {
+                let properties = try TumbleDeviceProperties.decode(data)
+                finishDiagnostic(p.identifier, message: "Respuesta recibida; interpretación experimental.", capacity: properties)
+            } catch {
+                finishDiagnostic(p.identifier, message: "Respuesta no reconocida: \(String(describing: error))")
+            }
+            return
+        }
         if let error { update(p.identifier) { $0.message = "Lectura: \(error.localizedDescription)" }; return }
         guard let data = c.value else { return }
         update(p.identifier) { bud in
@@ -122,6 +193,12 @@ final class SleepbudsBluetooth: NSObject, ObservableObject, CBCentralManagerDele
     }
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
         let id = p.identifier
+        if c.uuid == BudProtocol.controlPoint {
+            if diagnosticBud == id, diagnosticPhase == .awaitingResponse, let error {
+                finishDiagnostic(id, message: "No se pudo enviar la consulta: \(error.localizedDescription)")
+            }
+            return // A successful BLE write is not the device's query response.
+        }
         if c.uuid == BudProtocol.audio, let data = pendingAudio.removeValue(forKey: id), error != nil, c.properties.contains(.writeWithoutResponse) {
             p.writeValue(data, for: c, type: .withoutResponse)
             update(id) { $0.message = "Enviado sin respuesta; verifica el sonido" }

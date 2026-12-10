@@ -5,6 +5,8 @@ struct ContentView: View {
     @State private var volume = 15.0
     @State private var minutes = 0
     @State private var lastCommand: String?
+    @State private var diagnosticTarget: UUID?
+    @State private var confirmDiagnostic = false
 
     private var connected: [Bud] { bluetooth.buds.filter(\.connected) }
     private var availableNames: [String] {
@@ -52,6 +54,29 @@ struct ContentView: View {
                     }
                 }
                 if !connected.isEmpty {
+                    Section {
+                        Text("Consulta experimental del espacio en cada audífono. No envía sonidos ni órdenes de borrado. Los valores aún no están verificados.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ForEach(connected) { bud in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(bud.name).font(.subheadline.bold())
+                                    Spacer()
+                                    Button("Consultar") { diagnosticTarget = bud.id; confirmDiagnostic = true }
+                                        .buttonStyle(.bordered)
+                                        .disabled(!bud.diagnosticAvailable || bud.diagnosticAttempted || bluetooth.diagnosticInProgress)
+                                }
+                                if !bud.diagnosticAvailable { Text("Esperando servicio de diagnóstico…").font(.caption) }
+                                if let message = bud.diagnosticMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
+                                if let capacity = bud.capacity {
+                                    Text("Libre: \(ByteCountFormatter.string(fromByteCount: Int64(capacity.freeBytes), countStyle: .decimal)) · Total: \(ByteCountFormatter.string(fromByteCount: Int64(capacity.totalBytes), countStyle: .decimal))")
+                                        .font(.subheadline)
+                                    Text("Máximo por archivo: \(ByteCountFormatter.string(fromByteCount: Int64(capacity.maxFileBytes), countStyle: .decimal)) · Máximo de sonidos: \(capacity.maxSounds)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: { Text("Diagnóstico de almacenamiento") }
                     Section("Reproducción") {
                         if connected.count < 2 {
                             Label("Solo hay un audífono conectado. El sonido se enviará solo a ese audífono.", systemImage: "exclamationmark.circle")
@@ -85,6 +110,10 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Sleepbuds")
+            .confirmationDialog("Se enviará una consulta experimental de capacidad por Bluetooth. No se enviarán archivos ni órdenes de borrado. Mantén el audífono fuera del oído.", isPresented: $confirmDiagnostic, titleVisibility: .visible) {
+                Button("Consultar capacidad") { if let id = diagnosticTarget { bluetooth.queryCapacity(id) } }
+                Button("Cancelar", role: .cancel) { diagnosticTarget = nil }
+            }
         }
     }
 }

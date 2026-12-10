@@ -2,6 +2,8 @@ import Foundation
 import CoreBluetooth
 
 enum BudProtocol {
+    static let updateService = CBUUID(string: "c76e1666-e7c3-4432-a995-049d09cb9e90")
+    static let controlPoint = CBUUID(string: "e81359e0-9f35-483a-a46f-7c6d686daa06")
     static let battery = CBUUID(string: "2A19")
     static let firmware = CBUUID(string: "2A26")
     static let serial = CBUUID(string: "2A25")
