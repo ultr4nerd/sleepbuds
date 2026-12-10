@@ -10,3 +10,9 @@ Project documentation, decisions, and operational learnings
 |---|---|---|
 | [decisions/](decisions/INDEX.md) | Choices that constrain future work, numbered, with the why and the alternatives rejected | Before proposing a change to architecture, tooling or process; a current decision may already forbid or require it |
 | [learnings/](learnings/INDEX.md) | Surprises, failures and retries turned into rules, numbered, each with a trigger ("Apply when") | Before starting work in an area where something went wrong before; after any blocked, reverted or retried task |
+
+## Documents
+
+| doc | description | read when | status | updated |
+|---|---|---|---|---|
+| [investigacion-de-audio-propio-y-preservacion.md](investigacion-de-audio-propio-y-preservacion.md) | Evidencia y límites de la transferencia de audio a Sleepbuds II | Investigar capacidad respaldo o carga de sonidos personalizados | current |  |
